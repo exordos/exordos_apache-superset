@@ -1,0 +1,260 @@
+name: apache-superset
+tags:
+- user
+description: Open-source business intelligence web app to explore data in SQL Lab and build charts and dashboards over many SQL databases.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: "0.6.8"
+  ecosystem_realm:
+    from_version: "0.6.8"
+  dbaas:
+    from_version: 2.2.4
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  pg18:
+    element: $dbaas
+    kind: resource
+    link: $dbaas.types.postgres.versions.$pg18
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    kind: resource
+    link: $core.vs.variables.$realm_ingress_ipv4
+resources:
+  $core.compute.nodes:
+    apache_superset_node:
+      name: apache-superset
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $apache-superset.imports.$var_default_cores:value
+      ram: $apache-superset.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.apache_superset }}"
+          label: root
+        - size: $core.vs.variables.$apache_superset_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    apache_superset_realm_public_record:
+      name: apache_superset_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags: [user]
+    apache_superset_realm_ingress_ipv4:
+      name: apache_superset_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    apache_superset_realm_public_scheme:
+      name: apache_superset_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    apache_superset_data_disk_size:
+      name: apache_superset_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    apache_superset_realm_public_record:
+      name: apache_superset_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$apache_superset_realm_public_record:uuid
+      value: apache-superset
+    apache_superset_realm_ingress_ipv4:
+      name: apache_superset_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$apache_superset_realm_ingress_ipv4:uuid
+      value: $apache-superset.imports.$var_realm_ingress_ipv4:value
+    apache_superset_realm_public_scheme:
+      name: apache_superset_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$apache_superset_realm_public_scheme:uuid
+      value: https
+    apache_superset_data_disk_size:
+      name: apache-superset data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$apache_superset_data_disk_size:uuid
+  $core.config.configs:
+    apache_superset_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/apache-superset/apache-superset.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$apache_superset_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_apache-superset-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain the app is served on; null means only the realm address. The public address reaches the app as EXORDOS_PUBLIC_URL.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Email of the initial admin created on first boot.
+          ADMIN_EMAIL=admin@superset.com
+          # Set to production to enable FAB rate limiting.
+          SUPERSET_ENV=production
+          # Superset data directory (SQLite fallback DB, celerybeat schedule, generated files).
+          SUPERSET_HOME=/var/lib/app/superset_home
+          # Username of the initial admin created on first boot.
+          ADMIN_USERNAME=admin
+          # Local config override baked into the image; it relocates UPLOAD_FOLDER to the data disk.
+          SUPERSET_CONFIG_PATH=/etc/superset/superset_config.py
+          # Switched off (the plan's dependencies), all by leaving their
+          # settings unset - Superset's shipped defaults need nothing:
+          # Redis (caches, Celery broker/result backend): CACHE_CONFIG is
+          # NullCache and the Celery broker a SQLite file, and no Celery
+          # worker/beat is deployed; no REDIS_* setting is set.
+          # SMTP email and Slack API (alerts & reports): the ALERT_REPORTS
+          # feature flag is False by default; no SMTP_* or SLACK_* setting.
+          # Mapbox tile API (map chart basemaps): MAPBOX_API_KEY left
+          # unset - map charts fall back to no tiles.
+          # StatsD metrics: STATS_LOGGER unset by default.
+          # Headless browser screenshots: THUMBNAILS and the screenshot
+          # feature flags are False by default.
+          # External identity providers (LDAP/OAuth/OIDC): AUTH_TYPE stays
+          # AUTH_DB (local accounts in the metadata DB), self-registration
+          # off.
+          SUPERSET__SQLALCHEMY_DATABASE_URI='postgresql://{$dbaas.types.postgres.instances.$apache_superset_postgres.users.$apache_superset_postgres_user:name}:{$core.secret.passwords.$apache_superset_postgres_password:value}@{$dbaas.types.postgres.instances.$apache_superset_postgres:join(ipsv4)}:5432/{$dbaas.types.postgres.instances.$apache_superset_postgres.databases.$apache_superset_postgres_db:name}'
+          ADMIN_PASSWORD='{$core.secret.passwords.$apache_superset_secret_admin_password:value}'
+          SUPERSET_SECRET_KEY='{$core.secret.passwords.$apache_superset_secret_superset_secret_key:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$apache_superset_realm_public_scheme:value}://{$core.dns.domains.records.$apache_superset_dns:full_name}'
+          "
+  $core.em.services:
+    apache_superset_web:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: apache-superset-web
+      path: '/opt/apache-superset/exordos/images/run.sh . gunicorn --bind 0.0.0.0:8088 --access-logfile - --error-logfile - --workers 1 --worker-class gthread --threads 20 --log-level info --timeout 60 --keep-alive 2 "superset.app:create_app()"'
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$apache_superset_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $apache-superset.imports.$core_lb.backend_pools:
+    apache_superset_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $apache-superset.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$apache_superset_node:default_network:ipv4
+        port: 8088
+        weight: 1
+  $core.dns.domains.records:
+    apache_superset_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$apache_superset_realm_public_record:value
+        address: $core.vs.variables.$apache_superset_realm_ingress_ipv4:value
+  $apache-superset.imports.$core_lb.vhosts:
+    apache_superset_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $apache-superset.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$apache_superset_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$apache_superset_http.routes:
+    apache_superset_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$apache_superset_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$apache_superset_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    apache_superset_postgres_password:
+      name: apache_superset_postgres_password
+      description: apache-superset database password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    apache_superset_secret_admin_password:
+      name: apache_superset_secret_admin_password
+      description: apache-superset ADMIN_PASSWORD
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    apache_superset_secret_superset_secret_key:
+      name: apache_superset_secret_superset_secret_key
+      description: apache-superset SUPERSET_SECRET_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+  $dbaas.types.postgres.instances:
+    apache_superset_postgres:
+      name: apache-superset-postgres
+      nodes_number: 1
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cpu: 1
+      ram: 1024
+      disk_size: 15
+      version: $apache-superset.imports.$pg18:uuid
+  $dbaas.types.postgres.instances.$apache_superset_postgres.users:
+    apache_superset_postgres_user:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: apache_superset_postgres_user
+      password: $core.secret.passwords.$apache_superset_postgres_password:value
+      instance: $dbaas.types.postgres.instances.$apache_superset_postgres:uuid
+  $dbaas.types.postgres.instances.$apache_superset_postgres.databases:
+    apache_superset_postgres_db:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: apache_superset_postgres_db
+      owner: $dbaas.types.postgres.instances.$apache_superset_postgres.users.$apache_superset_postgres_user:uuid
+      instance: $dbaas.types.postgres.instances.$apache_superset_postgres:uuid
+exports:
+  var_apache_superset_realm_public_record:
+    link: $core.vs.variables.$apache_superset_realm_public_record
+  var_apache_superset_realm_ingress_ipv4:
+    link: $core.vs.variables.$apache_superset_realm_ingress_ipv4
+  var_apache_superset_realm_public_scheme:
+    link: $core.vs.variables.$apache_superset_realm_public_scheme
+  elementizer_publication_pool_apache_superset_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$apache_superset_ui_pool
